@@ -1,0 +1,49 @@
+name: garnet-graphics-testing
+version: 0.1.0
+crystal: ">= 1.19.1"
+license: MIT
+description: Shared Garnet graphics conformance fixtures for concrete renderers
+dependencies:
+  garnet-graphics:
+    path: ../graphics
+development_dependencies:
+  garnet-effekseer:
+    path: ../effekseer
+  garnet-spine-scene:
+    path: ../spine-scene
+  garnet-ui:
+    path: ../ui
+  garnet-lottie:
+    path: ../lottie
+  garnet-animation:
+    path: ../animation
+  garnet-graphics-signals:
+    path: ../graphics-signals
+  garnet-text-layout:
+    path: ../text-layout
+  garnet-text-harfbuzz:
+    path: ../text-harfbuzz
+  harfbuzz:
+    path: ../harfbuzz.cr
+  garnet-vector-clipper:
+    path: ../vector-clipper
+  garnet-svg:
+    path: ../svg
+  egl:
+    path: ../egl.cr
+  garnet-vector:
+    path: ../vector
+  garnet-scene:
+    path: ../scene
+  garnet-renderer-gl:
+    path: ../renderer-gl
+  garnet-platform-glfw:
+    path: ../platform-glfw
+  garnet-renderer-metal:
+    path: ../renderer-metal
+  appkit:
+    path: ../appkit.cr
+  garnet-platform-glfw-vulkan:
+    path: ../platform-glfw-vulkan
+  garnet-renderer-vulkan:
+    path: ../renderer-vulkan
