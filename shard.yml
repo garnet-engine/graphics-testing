@@ -5,45 +5,66 @@ license: MIT
 description: Shared Garnet graphics conformance fixtures for concrete renderers
 dependencies:
   garnet-graphics:
-    path: ../graphics
+    github: garnet-engine/graphics
+    branch: main
 development_dependencies:
   garnet-effekseer:
-    path: ../effekseer
+    github: garnet-engine/effekseer
+    branch: main
   garnet-spine-scene:
-    path: ../spine-scene
+    github: garnet-engine/spine-scene
+    branch: main
   garnet-ui:
-    path: ../ui
+    github: garnet-engine/ui
+    branch: main
   garnet-lottie:
-    path: ../lottie
+    github: garnet-engine/lottie
+    branch: main
   garnet-animation:
-    path: ../animation
+    github: garnet-engine/animation
+    branch: main
   garnet-graphics-signals:
-    path: ../graphics-signals
+    github: garnet-engine/graphics-signals
+    branch: main
   garnet-text-layout:
-    path: ../text-layout
+    github: garnet-engine/text-layout
+    branch: main
   garnet-text-harfbuzz:
-    path: ../text-harfbuzz
+    github: garnet-engine/text-harfbuzz
+    branch: main
   harfbuzz:
-    path: ../harfbuzz.cr
+    github: garnet-engine/harfbuzz.cr
+    branch: main
   garnet-vector-clipper:
-    path: ../vector-clipper
+    github: garnet-engine/vector-clipper
+    branch: main
   garnet-svg:
-    path: ../svg
+    github: garnet-engine/svg
+    branch: main
   egl:
-    path: ../egl.cr
+    github: garnet-engine/egl.cr
+    branch: main
   garnet-vector:
-    path: ../vector
+    github: garnet-engine/vector
+    branch: main
   garnet-scene:
-    path: ../scene
+    github: garnet-engine/scene
+    branch: main
   garnet-renderer-gl:
-    path: ../renderer-gl
+    github: garnet-engine/renderer-gl
+    branch: main
   garnet-platform-glfw:
-    path: ../platform-glfw
+    github: garnet-engine/platform-glfw
+    branch: main
   garnet-renderer-metal:
-    path: ../renderer-metal
+    github: garnet-engine/renderer-metal
+    branch: main
   appkit:
-    path: ../appkit.cr
+    github: garnet-engine/appkit.cr
+    branch: main
   garnet-platform-glfw-vulkan:
-    path: ../platform-glfw-vulkan
+    github: garnet-engine/platform-glfw-vulkan
+    branch: main
   garnet-renderer-vulkan:
-    path: ../renderer-vulkan
+    github: garnet-engine/renderer-vulkan
+    branch: main
