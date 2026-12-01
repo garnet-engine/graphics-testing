@@ -1,0 +1,5 @@
+{
+  "namespace": "CompositionShaders",
+  "crystal": "../spec/shaders",
+  "programs": ["soft_fade.slang", "parameter_tint.slang"]
+}
