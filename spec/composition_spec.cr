@@ -2593,8 +2593,11 @@ private def material_texture(width : Int32, height : Int32, linear : Bool = fals
   height.times do |y|
     width.times do |x|
       r, g, b, a = yield x, y
-      offset = (y * width + x) * 4
-      bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3] = r.to_u8, g.to_u8, b.to_u8, a.to_u8
+      pixel = bytes[(y * width + x) * 4, 4]
+      pixel[0] = r.to_u8
+      pixel[1] = g.to_u8
+      pixel[2] = b.to_u8
+      pixel[3] = a.to_u8
     end
   end
   G::Texture.new(G::Image.new(width, height, bytes, color_space: linear ? G::ColorSpace::Linear : G::ColorSpace::SRGB))
