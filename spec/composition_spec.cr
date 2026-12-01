@@ -27,6 +27,11 @@ require "harfbuzz/testing"
 {% end %}
 
 alias G = Garnet::Graphics
+
+private def sibling_fixture(shard : String, repo : String, relative : String) : String
+  installed = File.join(__DIR__, "..", "lib", shard, relative)
+  File.exists?(installed) ? installed : File.join(__DIR__, "..", "..", repo, relative)
+end
 alias V = Garnet::Vector
 alias C = Garnet::Graphics::Components
 alias S = Garnet::Scene::Components
@@ -832,7 +837,7 @@ it "binds per-draw custom fragment parameters without changing the adjacent mate
 end
 
 it "draws a retained Effekseer CPU sprite snapshot using Garnet" do
-  asset = Garnet::Effekseer::Asset.new(File.read("#{__DIR__}/../../effekseer/spec/fixtures/square_r.efkefc").to_slice)
+  asset = Garnet::Effekseer::Asset.new(File.read(sibling_fixture("garnet-effekseer", "effekseer", "spec/fixtures/square_r.efkefc")).to_slice)
   player = asset.instantiate(seed: 9)
   begin
     player.advance(0.25_f32)
@@ -1055,8 +1060,8 @@ end
 it "renders immutable Spine region, deformed mesh, and clipped snapshots on the shared backend" do
   with_renderer do |renderer|
     ["rig", "mesh", "clipped"].each do |name|
-      asset = Garnet::Spine::Asset.new(File.read("#{__DIR__}/../../spine/spec/fixtures/#{name}.json"),
-        File.read("#{__DIR__}/../../spine/spec/fixtures/rig.atlas")) do |page|
+      asset = Garnet::Spine::Asset.new(File.read(sibling_fixture("garnet-spine", "spine", "spec/fixtures/#{name}.json")),
+        File.read(sibling_fixture("garnet-spine", "spine", "spec/fixtures/rig.atlas"))) do |page|
         G::Texture.new(G::Image.new(page.width, page.height, Bytes.new(page.width*page.height*4, 255_u8)))
       end
       instance = asset.instantiate
@@ -1088,7 +1093,7 @@ it "adds overlapping Spine slots independently without isolating a batched comma
              {"name":"b","bone":"root","attachment":"tile","color":"ff000080","blend":"additive"}],
     "skins":[{"name":"default","attachments":{"a":{"tile":{"width":8,"height":8}},"b":{"tile":{"width":8,"height":8}}}}],"animations":{}}
     JSON
-  asset = Garnet::Spine::Asset.new(json, File.read("#{__DIR__}/../../spine/spec/fixtures/rig.atlas")) do |page|
+  asset = Garnet::Spine::Asset.new(json, File.read(sibling_fixture("garnet-spine", "spine", "spec/fixtures/rig.atlas"))) do |page|
     G::Texture.new(G::Image.new(page.width, page.height, Bytes.new(page.width*page.height*4, 255_u8)))
   end
   instance = asset.instantiate
@@ -1184,7 +1189,7 @@ it "renders flex UI layout and routes input against the same transformed clipped
 end
 
 it "renders Lottie translation with retained geometry and reversible seeking" do
-  document = Garnet::Lottie::Document.parse(File.read("#{__DIR__}/../../lottie/spec/fixtures/translation.json"))
+  document = Garnet::Lottie::Document.parse(File.read(sibling_fixture("garnet-lottie", "lottie", "spec/fixtures/translation.json")))
   player = document.instantiate
   with_renderer do |renderer|
     first = renderer.render(player.drawing, document.target, samples: 1)
@@ -1203,8 +1208,8 @@ end
 it "matches independently evaluated Lottie reference interiors across shapes and groups" do
   with_renderer do |renderer|
     [{"translation", 15, 64}, {"order", 0, 64}, {"paths", 0, 64}, {"geometry", 15, 64}, {"translation", 7, 128}, {"geometry", 15, 128}, {"morph", 0, 64}, {"morph", 15, 64}, {"morph", 29, 64}, {"morph", 15, 128}, {"split", 0, 64}, {"split", 15, 64}, {"split", 29, 64}, {"split", 15, 128}, {"dashes", 0, 64}, {"dashes", 15, 64}, {"dashes", 15, 128}, {"dash-lengths", 15, 64}].each do |name, frame, size|
-      document = Garnet::Lottie::Document.parse(File.read("#{__DIR__}/../../lottie/spec/fixtures/#{name}.json"))
-      reference = File.read("#{__DIR__}/../../lottie/spec/references/#{name}-#{frame}-#{size}.rgba").to_slice
+      document = Garnet::Lottie::Document.parse(File.read(sibling_fixture("garnet-lottie", "lottie", "spec/fixtures/#{name}.json")))
+      reference = File.read(sibling_fixture("garnet-lottie", "lottie", "spec/references/#{name}-#{frame}-#{size}.rgba")).to_slice
       factor = size.to_f32 / document.target.width
       drawing = G::Drawing.new([G::PictureOp.new(document.sample((frame / 30.0).seconds), Garnet::Math::Mat4.identity.scale(factor, factor)).as(G::DrawingOp)])
       image = renderer.readback(renderer.render(drawing, G::RenderTarget.new(size, size), samples: 1))
@@ -1228,7 +1233,7 @@ it "matches independently evaluated Lottie reference interiors across shapes and
 end
 
 it "publishes morphed Lottie geometry while preserving previously rendered output" do
-  document = Garnet::Lottie::Document.parse(File.read("#{__DIR__}/../../lottie/spec/fixtures/morph.json"))
+  document = Garnet::Lottie::Document.parse(File.read(sibling_fixture("garnet-lottie", "lottie", "spec/fixtures/morph.json")))
   player = document.instantiate
   with_renderer do |renderer|
     first = renderer.render(player.drawing, document.target, samples: 1)
@@ -1246,7 +1251,7 @@ it "publishes morphed Lottie geometry while preserving previously rendered outpu
 end
 
 it "applies Lottie group opacity atomically after composing overlapping children" do
-  document = Garnet::Lottie::Document.parse(File.read("#{__DIR__}/../../lottie/spec/fixtures/groups.json"))
+  document = Garnet::Lottie::Document.parse(File.read(sibling_fixture("garnet-lottie", "lottie", "spec/fixtures/groups.json")))
   with_renderer do |renderer|
     image = renderer.readback(renderer.render(document.sample(0.seconds), document.target, samples: 1))
     pixel(image, 24, 16).should eq([64_u8, 0_u8, 0_u8, 64_u8])
@@ -2143,7 +2148,7 @@ end
 
 it "displaces the backdrop with an animated Effekseer sprite on a scaled view" do
   texture = G::Texture.new(G::Image.new(1, 1, Bytes[255, 128, 0, 255], color_space: G::ColorSpace::Linear))
-  fixture = "#{__DIR__}/../../effekseer/spec/fixtures/Benediction_Distortion_Sprite.efk"
+  fixture = sibling_fixture("garnet-effekseer", "effekseer", "spec/fixtures/Benediction_Distortion_Sprite.efk")
   asset = Garnet::Effekseer::Asset.with_textures(File.read(fixture).to_slice) { |_, _| texture }
   instance = asset.instantiate(seed: 17)
   begin
