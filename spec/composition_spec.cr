@@ -34,6 +34,7 @@ private def sibling_fixture(shard : String, repo : String, relative : String) : 
   installed = File.join(__DIR__, "..", "lib", shard, relative)
   File.exists?(installed) ? installed : File.join(__DIR__, "..", "..", repo, relative)
 end
+
 alias V = Garnet::Vector
 alias C = Garnet::Graphics::Components
 alias S = Garnet::Scene::Components
@@ -2420,7 +2421,7 @@ it "allocates a full mip chain, counts it as resident and releases it" do
     renderer.prepare(atlas).levels.should eq(11)
     renderer.cached_resource_bytes.should eq(before + 1024 * 512 * 4 + G.mip_chain_bytes(1024, 512))
     G.mip_chain_bytes(1024, 512).should eq(1024 * 512 * 4 + 512 * 256 * 4 + 256 * 128 * 4 + 128 * 64 * 4 + 64 * 32 * 4 +
-                                          32 * 16 * 4 + 16 * 8 * 4 + 8 * 4 * 4 + 4 * 2 * 4 + 2 * 4 + 4)
+                                           32 * 16 * 4 + 16 * 8 * 4 + 8 * 4 * 4 + 4 * 2 * 4 + 2 * 4 + 4)
     {% if flag?(:composition_metal) || flag?(:composition_vulkan) %}
       renderer.resident_cache_budget = 0_i64
       renderer.cached_resource_bytes.should eq(0)
@@ -2605,8 +2606,9 @@ it "grades colors through a 3D ColorLUT with trilinear interpolation, intensity 
 end
 
 # Built-in Materials3D programs, each drawn in a lit, shadowed scene and
-# compared with a reference image. Set GARNET_RECORD_MATERIALS to a directory
-# to write this backend's images there instead (the references are the GL ones).
+# compared with a reference image, single-sampled (`<name>.rgba`) and at 4x
+# MSAA (`<name>.msaa4.rgba`). Set GARNET_RECORD_MATERIALS to a directory to
+# write this backend's images there instead (the references are the GL ones).
 private MATERIAL_FIXTURES = File.join(__DIR__, "fixtures", "materials3d")
 private MATERIAL_EXTENT   = 64
 
@@ -2718,7 +2720,7 @@ private def material_scenes : Array(Tuple(String, Array(G::Draw3D)))
   ] of Tuple(String, Array(G::Draw3D))
 end
 
-private def material_image(renderer, draws : Array(G::Draw3D)) : G::Image
+private def material_image(renderer, draws : Array(G::Draw3D), msaa : Int32 = 1) : G::Image
   m = Garnet::Math::Mat4
   v = Garnet::Math::Vec3
   eye = v.new(0.8_f32, 1.1_f32, 3.2_f32)
@@ -2729,32 +2731,141 @@ private def material_image(renderer, draws : Array(G::Draw3D)) : G::Image
     G::Fog3D.new(Garnet::Color.new(0.6_f32, 0.65_f32, 0.75_f32, 1_f32), 0.04_f32),
     time: 1.25_f32, wind_strength: 0.7_f32)
   shadow = G::Shadow3D.cascaded(sun, view_projection, 256, draws, near: 0.1_f32, far: 20_f32)
-  target = G::RenderTarget.new(MATERIAL_EXTENT, MATERIAL_EXTENT)
+  target = G::RenderTarget.new(MATERIAL_EXTENT, MATERIAL_EXTENT, msaa: msaa)
   frame = G::Frame3D.new(draws, view_projection, target, Garnet::Color.new(0.1_f32, 0.12_f32, 0.16_f32, 1_f32),
     environment: environment, eye: eye, shadow: shadow)
   renderer.readback(renderer.render(frame))
 end
 
-it "renders every built-in Materials3D program like its reference image" do
+private def material_pixels(image : G::Image) : Bytes
+  pixels = Bytes.new(MATERIAL_EXTENT * MATERIAL_EXTENT * 4)
+  source = image.pixels
+  pixels.size.times { |index| pixels[index] = source[(index // (MATERIAL_EXTENT * 4)) * image.row_stride + index % (MATERIAL_EXTENT * 4)] }
+  pixels
+end
+
+# Compares every material scene rendered with *msaa* samples against the
+# references with *suffix*, or records them under GARNET_RECORD_MATERIALS.
+# At most *far_share* of the channels may differ by more than 12. Multisampled
+# edges and the resolved depth that soft materials read come from
+# API-specific sample choices (a GL blit picks an implementation-defined
+# sample, Metal and Vulkan sample 0), so 4x allows more such edge channels.
+private def check_material_references(msaa : Int32, suffix : String, far_share : Float64) : Nil
   record = ENV["GARNET_RECORD_MATERIALS"]?
   Dir.mkdir_p(record) if record
   with_renderer do |renderer|
     material_scenes.each do |name, draws|
-      image = material_image(renderer, draws)
-      pixels = Bytes.new(MATERIAL_EXTENT * MATERIAL_EXTENT * 4)
-      source = image.pixels
-      pixels.size.times { |index| pixels[index] = source[(index // (MATERIAL_EXTENT * 4)) * image.row_stride + index % (MATERIAL_EXTENT * 4)] }
+      pixels = material_pixels(material_image(renderer, draws, msaa))
       if record
-        File.write(File.join(record, "#{name}.rgba"), pixels)
+        File.write(File.join(record, "#{name}#{suffix}.rgba"), pixels)
         next
       end
-      reference = File.read(File.join(MATERIAL_FIXTURES, "#{name}.rgba")).to_slice
+      reference = File.read(File.join(MATERIAL_FIXTURES, "#{name}#{suffix}.rgba")).to_slice
       differences = pixels.map_with_index { |value, index| (value.to_i - reference[index].to_i).abs }
       far = differences.count { |difference| difference > 12 }
       mean = differences.sum / differences.size.to_f
-      fail "#{name}: #{far} channels differ by more than 12 (mean #{mean.round(3)})" if far > differences.size // 100
-      fail "#{name}: mean channel difference #{mean.round(3)} exceeds 1.5" if mean > 1.5
+      fail "#{name}#{suffix}: #{far} channels differ by more than 12 (mean #{mean.round(3)})" if far > differences.size * far_share
+      fail "#{name}#{suffix}: mean channel difference #{mean.round(3)} exceeds 1.5" if mean > 1.5
       pixels.any? { |value| value > 40 }.should be_true
     end
+  end
+end
+
+it "renders every built-in Materials3D program like its reference image" do
+  check_material_references(1, "", 0.01)
+end
+
+it "renders every built-in Materials3D program at 4x MSAA like its reference image" do
+  check_material_references(4, ".msaa4", 0.025)
+end
+
+# The alpha channel of *image*: 0 or 255 everywhere for single-sampled
+# opaque geometry over a transparent clear, partial along multisampled edges.
+private def alphas(image : G::Image) : Array(UInt8)
+  Array(UInt8).new(image.width * image.height) { |index| image.pixels[(index // image.width) * image.row_stride + (index % image.width) * 4 + 3] }
+end
+
+it "antialiases 3D silhouettes at 4x MSAA while 1x keeps hard edges" do
+  m = Garnet::Math::Mat4
+  camera = m.orthographic(2_f32, 2_f32, 0.1_f32, 20_f32)
+  model = m.identity.translate(0_f32, 0_f32, -2_f32).rotate_z(0.37_f32).translate(-0.5_f32, 0.5_f32, 0_f32)
+  quad = G::Draw3D.new(G::Mesh3D::PLANE, model, material: G::Material3D.new(unlit: true), highlighted: true)
+  with_renderer do |renderer|
+    hard = renderer.readback(renderer.render(G::Frame3D.new([quad], camera, G::RenderTarget.new(48, 48))))
+    smooth_frame = G::Frame3D.new([quad], camera, G::RenderTarget.new(48, 48, msaa: 4))
+    smooth = renderer.readback(renderer.render(smooth_frame))
+    alphas(hard).all? { |alpha| alpha == 0 || alpha == 255 }.should be_true
+    partial = alphas(smooth).count { |alpha| 0 < alpha < 255 }
+    partial.should be > 40
+    # Partial coverage takes the steps of four samples (with a little rounding).
+    alphas(smooth).all? { |alpha| [0, 64, 128, 191, 255].any? { |step| (alpha.to_i - step).abs <= 2 } }.should be_true
+    pixel(smooth, 24, 24).should eq([255_u8, 255_u8, 255_u8, 255_u8])
+    pixel(smooth, 1, 1).should eq([0_u8, 0_u8, 0_u8, 0_u8])
+    # Interiors and the clear match the single-sampled render exactly.
+    hard_alphas = alphas(hard)
+    alphas(smooth).each_with_index.count { |alpha, index| (alpha == 0 || alpha == 255) && alpha != hard_alphas[index] }.should eq(0)
+
+    # HDR targets and outlined (masked) frames resolve too.
+    hdr = renderer.render(G::Frame3D.new([quad], camera, G::RenderTarget.new(48, 48, format: G::ColorFormat::RGBA16F, msaa: 4)))
+    hdr.resource.info.format.hdr?.should be_true
+    mapped = renderer.readback(renderer.render(G::ToneMap.new(exposure: 1_f32).drawing(hdr), G::RenderTarget.new(48, 48), samples: 1))
+    alphas(mapped).count { |alpha| 0 < alpha < 255 }.should be > 40
+    outline = G::Outline3D.new(Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32), 2_f32)
+    outlined = renderer.readback(renderer.render(G::Frame3D.new([quad], camera, G::RenderTarget.new(48, 48, msaa: 4), outline: outline)))
+    pixel(outlined, 24, 24).should eq([255_u8, 255_u8, 255_u8, 255_u8])
+    (0...48).any? { |x| (p = pixel(outlined, x, 24))[0] > 25 && p[1] == 0 }.should be_true
+
+    # A count above the device limit lowers to a supported one rather than failing.
+    renderer.readback(renderer.render(G::Frame3D.new([quad], camera, G::RenderTarget.new(48, 48, msaa: 8)))).width.should eq(48)
+  end
+end
+
+it "keeps SSAO, edge lines and soft scene depth working at 4x MSAA" do
+  m = Garnet::Math::Mat4
+  v = Garnet::Math::Vec3
+  stream = G::Stream(Float32)
+  quad = ->(points : Array(Float32)) { G::Mesh3D.new(stream.new(points), G::Stream(UInt32).new([0_u32, 1_u32, 2_u32, 0_u32, 2_u32, 3_u32])) }
+  white = G::Material3D.new(unlit: true)
+  eye = v.new(0_f32, 1.5_f32, 1_f32)
+  camera = m.perspective((Math::PI / 3).to_f32, 1_f32, 0.2_f32, 30_f32) *
+           m.look_at(eye, v.new(0_f32, -0.5_f32, -4_f32), v.new(0_f32, 1_f32, 0_f32))
+  floor_mesh = quad.call([-8_f32, -1_f32, -4_f32, 8_f32, -1_f32, -4_f32, 8_f32, -1_f32, 2_f32, -8_f32, -1_f32, 2_f32])
+  wall_mesh = quad.call([-8_f32, -1_f32, -4_f32, 8_f32, -1_f32, -4_f32, 8_f32, 5_f32, -4_f32, -8_f32, 5_f32, -4_f32])
+  draws = [G::Draw3D.new(floor_mesh, material: white), G::Draw3D.new(wall_mesh, material: white)]
+  ssao = G::SSAO3D.new(radius: 1.5_f32, intensity: 1.1_f32, bias: 0.03_f32, samples: 12)
+  edges = G::Edges3D.new(contour_pixels: 1, crease_pixels: 1, crease_angle: 45)
+
+  # Flat blended red quad crossing a sloped opaque blue ramp (see the soft-depth spec above).
+  ortho = m.orthographic(4_f32, 4_f32, 0.1_f32, 20_f32)
+  ramp = G::Draw3D.new(quad.call([-2_f32, -2_f32, -2_f32, 2_f32, -2_f32, -8_f32, 2_f32, 2_f32, -8_f32, -2_f32, 2_f32, -2_f32]),
+    material: G::Material3D.new(tint: Garnet::Color.new(0_f32, 0_f32, 1_f32, 1_f32), unlit: true))
+  soft = G::Draw3D.new(quad.call([-2_f32, -2_f32, -3_f32, 2_f32, -2_f32, -3_f32, 2_f32, 2_f32, -3_f32, -2_f32, 2_f32, -3_f32]),
+    material: G::Material3D.new(tint: Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32), alpha: :blend, unlit: true, soft_depth: 2_f32))
+
+  with_renderer do |renderer|
+    {G::ColorFormat::RGBA8, G::ColorFormat::RGBA16F}.each do |format|
+      images = {1, 4}.map do |msaa|
+        target = G::RenderTarget.new(96, 96, format: format, msaa: msaa)
+        texture = renderer.render(G::Frame3D.new(draws, camera, target, Garnet::Color::BLACK, eye: eye, ssao: ssao, edges: edges))
+        texture = renderer.render(G::ToneMap.new(exposure: 1_f32).drawing(texture), G::RenderTarget.new(96, 96), samples: 1) if format.hdr?
+        renderer.readback(texture)
+      end
+      single, multi = images
+      # Tone mapping halves white, so compare the crease with the open wall.
+      crease = (35..70).min_of { |y| pixel(multi, 48, y)[0] }
+      open_wall = pixel(multi, 48, 12)[0]
+      (open_wall.to_i - crease.to_i).should be > 35
+      (open_wall.to_i - pixel(single, 48, 12)[0].to_i).abs.should be <= 2
+      # The resolved depth drives the same occlusion and lines as single-sampled depth.
+      differences = (0...96).flat_map { |y| (0...96).map { |x| (pixel(single, x, y)[0].to_i - pixel(multi, x, y)[0].to_i).abs } }
+      (differences.sum / differences.size.to_f).should be < 6.0
+    end
+
+    soft_img = renderer.readback(renderer.render(G::Frame3D.new([ramp, soft], ortho, G::RenderTarget.new(64, 64, msaa: 4), Garnet::Color::BLACK)))
+    pixel(soft_img, 13, 32)[0].should be < 60_u8
+    pixel(soft_img, 13, 32)[2].should be > 190_u8
+    pixel(soft_img, 24, 32)[0].should be > pixel(soft_img, 13, 32)[0]
+    pixel(soft_img, 24, 32)[0].should be < 245_u8
+    pixel(soft_img, 54, 32)[0].should eq(255_u8)
   end
 end
