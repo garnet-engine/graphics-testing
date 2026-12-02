@@ -1,6 +1,6 @@
 # Garnet graphics testing
 
-A development dependency for concrete renderer shards. `require "garnet-graphics-testing"` exports `Garnet::Graphics::Testing.quad`, `.draws`, and `.bytes(image)` for backend conformance tests. Fixtures contain only generic graphics values; this shard has no native/backend dependencies.
+A development dependency for concrete renderer shards. `require "garnet-graphics-testing"` exports `Garnet::Graphics::Testing.quad`, `.draws`, `.bytes(image)` and the compressed-texture fixtures below for backend conformance tests. Fixtures contain only generic graphics values; this shard has no native/backend dependencies.
 
 The fixture exercises rotated atlas UVs, sRGB colors, alpha blending, nearest/linear sampling, tint and transformed geometry. Each renderer can consume the same values and compare explicit readback. Declare this shard in `development_dependencies`; never require files from a sibling shard's spec directory.
 
@@ -16,6 +16,23 @@ small authored JSON/atlas data and generated white texture content. Spine remain
 a development dependency of the composition suite, with its separate runtime
 license; the generic fixture export does not load it. Build the scene socket
 example with `scripts/check-composition example-spine`.
+
+## Compressed and HDR texture fixtures
+
+`fixtures/textures` holds one 64×32 image imported to each precomputed
+format renderers upload (BC1, BC3, BC4, BC5, BC7, ASTC 4×4, 6×6 and 8×8,
+each with its mip chain, and an RGBA16F map from an OpenEXR file).
+`Testing::PRECOMPUTED_FORMATS` lists them, `Testing.precomputed_texture(name)`
+loads one, `Testing.decoded_level(texture, level)` decodes a level to RGBA8
+on the CPU, `Testing.texture_draw(texture)` draws a texture over a whole
+target with nearest mip selection, and `Testing.difference(a, b)` measures
+two readbacks. `spec/texture_formats_spec.cr` draws every format at its top
+two levels on the selected backend and compares it with the CPU decoding
+(within 4 levels per channel and a mean of 0.5, since GPUs decode sRGB
+blocks straight to linear light), whether the device samples the format or
+the renderer decoded it first. Run it with the composition modes, for
+example `crystal spec graphics-testing/spec/texture_formats_spec.cr -Dcomposition_metal`
+from the workspace.
 
 ## Mixed composition gallery
 
