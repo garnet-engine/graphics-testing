@@ -27,6 +27,8 @@ require "harfbuzz/testing"
 {% end %}
 
 alias G = Garnet::Graphics
+# Fragment programs generated from shaders/*.slang by `garnet shaders build`.
+require "./shaders/*"
 
 private def sibling_fixture(shard : String, repo : String, relative : String) : String
   installed = File.join(__DIR__, "..", "lib", shard, relative)
@@ -501,30 +503,12 @@ it "binds opaque scene depth for soft-feathered blended draws and custom Fragmen
   hard_mat = G::Material3D.new(tint: Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32), alpha: :blend, unlit: true)
   soft_mat = G::Material3D.new(tint: Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32), alpha: :blend, unlit: true, soft_depth: 2_f32)
 
-  custom_program = {% if flag?(:composition_vulkan) %}
-    G::Fragment3D.new(spirv: {{ read_file("#{__DIR__}/../../renderer-vulkan/shaders/fixtures/soft_depth.frag.spv") }}.to_slice)
-  {% elsif flag?(:composition_metal) %}
-                     G::Fragment3D.new(metal: <<-MSL)
-      fragment float4 mesh3d_fragment(Mesh3DVertex input [[stage_in]],
-                                      constant float4 &values [[buffer(4)]],
-                                      GARNET_LIGHTING_PARAMETERS) {
-          float fade = garnetSoftFade(GARNET_SCENE_DEPTH, input.position.xy, input.world_position, values.w);
-          return float4(values.rgb * fade, fade);
-      }
-      MSL
-                   {% else %}
-                     G::Fragment3D.new(glsl: "#version 330 core\n" + G::LIGHTING_GLSL + <<-GLSL)
-      in vec3 worldPosition;
-      uniform vec4 userParameters;
-      out vec4 pixel;
-      void main() {
-          float fade = garnetSoftFade(gl_FragCoord.xy, worldPosition, userParameters.w);
-          pixel = vec4(userParameters.rgb * fade, fade);
-      }
-      GLSL
-                   {% end %}
+  custom_program = G::Fragment3D.new(CompositionShaders::SoftFade::SOFT_FADE_FRAGMENT, CompositionShaders::SoftFade::SoftFadeParameters)
+  fade = CompositionShaders::SoftFade::SoftFadeParameters.new
+  fade.color = StaticArray[0_f32, 1_f32, 0_f32]
+  fade.fade_distance = 2_f32
   custom_mat = G::Material3D.new(alpha: :blend, program: custom_program,
-    parameters: StaticArray[0_f32, 1_f32, 0_f32, 2_f32], reads_scene_depth: true)
+    parameters: G::ShaderParameters.new(fade), reads_scene_depth: true)
 
   with_renderer do |renderer|
     # 1) Built-in soft_depth feathers smoothly near intersection (x=13) vs hard seam
@@ -804,27 +788,15 @@ it "outlines the visible silhouette of a selected 3D draw" do
 end
 
 it "binds per-draw custom fragment parameters without changing the adjacent material" do
-  program = {% if flag?(:composition_vulkan) %}
-    G::Fragment3D.new(spirv: {{ read_file("#{__DIR__}/../../renderer-vulkan/shaders/fixtures/tint.frag.spv") }}.to_slice)
-  {% elsif flag?(:composition_metal) %}
-              G::Fragment3D.new(metal: <<-MSL)
-      fragment float4 mesh3d_fragment(Mesh3DVertex input [[stage_in]], constant float4 &values [[buffer(4)]]) {
-          return values;
-      }
-      MSL
-            {% else %}
-              G::Fragment3D.new(glsl: <<-GLSL)
-      #version 330 core
-      uniform vec4 userParameters;
-      out vec4 pixel;
-      void main() { pixel = userParameters; }
-      GLSL
-            {% end %}
+  program = G::Fragment3D.new(CompositionShaders::ParameterTint::PARAMETER_TINT_FRAGMENT,
+    CompositionShaders::ParameterTint::ParameterTintParameters)
+  magenta = CompositionShaders::ParameterTint::ParameterTintParameters.new
+  magenta.color = StaticArray[1_f32, 0_f32, 1_f32, 1_f32]
   m = Garnet::Math::Mat4
   mesh = G::Mesh3D::PLANE
   pose = m.identity.translate(-1_f32, 1_f32, -1_f32).scale(1_f32, 2_f32, 1_f32)
   draws = [
-    G::Draw3D.new(mesh, pose, material: G::Material3D.new(program: program, parameters: StaticArray[1_f32, 0_f32, 1_f32, 1_f32])),
+    G::Draw3D.new(mesh, pose, material: G::Material3D.new(program: program, parameters: G::ShaderParameters.new(magenta))),
     G::Draw3D.new(mesh, pose.translate(1_f32, 0_f32, 0_f32), material: G::Material3D.new(unlit: true)),
   ]
   target = G::RenderTarget.new(24, 24)
@@ -2607,5 +2579,160 @@ it "grades colors through a 3D ColorLUT with trilinear interpolation, intensity 
     cp0 = pixel(chained, 4, 8)
     cp0[1].should be > cp0[0]
     cp0[1].should be > cp0[2]
+  end
+end
+
+# Built-in Materials3D programs, each drawn in a lit, shadowed scene and
+# compared with a reference image. Set GARNET_RECORD_MATERIALS to a directory
+# to write this backend's images there instead (the references are the GL ones).
+private MATERIAL_FIXTURES = File.join(__DIR__, "fixtures", "materials3d")
+private MATERIAL_EXTENT   = 64
+
+private def material_texture(width : Int32, height : Int32, linear : Bool = false, & : Int32, Int32 -> Tuple(Int32, Int32, Int32, Int32)) : G::Texture
+  bytes = Bytes.new(width * height * 4)
+  height.times do |y|
+    width.times do |x|
+      r, g, b, a = yield x, y
+      pixel = bytes[(y * width + x) * 4, 4]
+      pixel[0] = r.to_u8
+      pixel[1] = g.to_u8
+      pixel[2] = b.to_u8
+      pixel[3] = a.to_u8
+    end
+  end
+  G::Texture.new(G::Image.new(width, height, bytes, color_space: linear ? G::ColorSpace::Linear : G::ColorSpace::SRGB))
+end
+
+# A UV sphere of *radius* with normals and UVs.
+private def material_sphere(radius : Float32, rings = 16, segments = 24) : G::Mesh3D
+  points, normals, uvs, indices = [] of Float32, [] of Float32, [] of Float32, [] of UInt32
+  (rings + 1).times do |ring|
+    polar = ::Math::PI * ring / rings
+    (segments + 1).times do |segment|
+      azimuth = 2 * ::Math::PI * segment / segments
+      n = {::Math.sin(polar) * ::Math.cos(azimuth), ::Math.cos(polar), ::Math.sin(polar) * ::Math.sin(azimuth)}
+      normals.concat(n.map(&.to_f32))
+      points.concat(n.map { |value| (value * radius).to_f32 })
+      uvs.concat([segment / segments.to_f32, ring / rings.to_f32])
+    end
+  end
+  rings.times do |ring|
+    segments.times do |segment|
+      a = (ring * (segments + 1) + segment).to_u32
+      b = a + segments + 1
+      indices.concat([a, a + 1, b, b, a + 1, b + 1])
+    end
+  end
+  G::Mesh3D.new(G::Stream(Float32).new(points), G::Stream(UInt32).new(indices),
+    uvs: G::Stream(Float32).new(uvs), normals: G::Stream(Float32).new(normals))
+end
+
+# A subdivided quad in the XZ plane (y = 0) facing up, or in the XY plane facing +z.
+private def material_grid(width : Float32, depth : Float32, cells = 8, upright = false) : G::Mesh3D
+  points, normals, uvs, indices = [] of Float32, [] of Float32, [] of Float32, [] of UInt32
+  (cells + 1).times do |row|
+    (cells + 1).times do |column|
+      u, v = column / cells.to_f32, row / cells.to_f32
+      x, z = (u - 0.5_f32) * width, (v - 0.5_f32) * depth
+      points.concat(upright ? [x, -z, 0_f32] : [x, 0_f32, z])
+      normals.concat(upright ? [0_f32, 0_f32, 1_f32] : [0_f32, 1_f32, 0_f32])
+      uvs.concat([u, v])
+    end
+  end
+  cells.times do |row|
+    cells.times do |column|
+      a = (row * (cells + 1) + column).to_u32
+      b = a + cells + 1
+      indices.concat(upright ? [a, b, a + 1, a + 1, b, b + 1] : [a, b, a + 1, a + 1, b, b + 1])
+    end
+  end
+  G::Mesh3D.new(G::Stream(Float32).new(points), G::Stream(UInt32).new(indices),
+    uvs: G::Stream(Float32).new(uvs), normals: G::Stream(Float32).new(normals))
+end
+
+private def material_scenes : Array(Tuple(String, Array(G::Draw3D)))
+  m = Garnet::Math::Mat4
+  checker = material_texture(32, 32) { |x, y| ((x // 8 + y // 8) % 2 == 0) ? {200, 150, 90, 255} : {90, 120, 70, 255} }
+  bumps = material_texture(32, 32, linear: true) do |x, y|
+    nx = ::Math.sin(x * 0.6) * 0.35
+    ny = ::Math.cos(y * 0.45) * 0.35
+    {((nx * 0.5 + 0.5) * 255).to_i, ((ny * 0.5 + 0.5) * 255).to_i, 230, (((::Math.sin(x * 0.3) * ::Math.cos(y * 0.3)) * 0.5 + 0.5) * 255).to_i}
+  end
+  leaf = material_texture(16, 16) do |x, y|
+    inside = (x - 7.5) ** 2 / 36.0 + (y - 7.5) ** 2 / 56.0 < 1.0
+    inside ? {60 + x * 6, 150 + y * 4, 50, 255} : {0, 0, 0, 0}
+  end
+  atlas = material_texture(32, 32) do |x, y|
+    case {x < 16, y < 16}
+    when {true, true}  then {120, 170, 70, 255}
+    when {false, true} then {150, 130, 100, 255}
+    when {true, false} then {210, 200, 150, 255}
+    else                    {110, 110, 120, 255}
+    end
+  end
+  splat = material_texture(16, 16, linear: true) { |x, y| {x * 16, y * 16, 255 - x * 16, 255} }
+  ground = G::Draw3D.new(material_grid(6_f32, 6_f32), m.identity.translate(0_f32, -1_f32, 0_f32),
+    material: G::Material3D.new(tint: Garnet::Color.new(0.35_f32, 0.32_f32, 0.3_f32, 1_f32),
+      physical: G::PhysicalMaterial3D.new(roughness: 0.8_f32)))
+  sphere = material_sphere(0.9_f32)
+  upright = material_grid(1.8_f32, 1.8_f32, 4, upright: true)
+  materials = G::Materials3D
+  [
+    {"stylized_lit", [ground, G::Draw3D.new(sphere, material: materials.stylized_lit(checker, normal_height_map: bumps,
+      pom_depth: 0.4_f32, water_y: -0.2_f32))]},
+    {"lit_sprite", [ground, G::Draw3D.new(upright, material: materials.lit_sprite(leaf))]},
+    {"terrain_splat", [G::Draw3D.new(material_grid(4_f32, 4_f32, 12), m.identity.translate(0_f32, -0.6_f32, 0_f32).rotate_x(0.25_f32),
+      material: materials.terrain_splat(atlas, splat, normal_atlas: bumps, water_y: -0.7_f32))]},
+    {"stylized_water", [ground, G::Draw3D.new(sphere, m.identity.translate(0.6_f32, -0.9_f32, 0_f32), material: G::Material3D.new),
+                        G::Draw3D.new(material_grid(5_f32, 5_f32, 10), m.identity.translate(0_f32, -0.5_f32, 0_f32),
+                          material: materials.stylized_water)]},
+    {"foliage_wind", [ground, G::Draw3D.new(upright, material: materials.foliage_wind(leaf, :canopy, sway_amplitude: 0.6_f32))]},
+    {"fire_particle", [ground, G::Draw3D.new(upright, m.identity.translate(-0.45_f32, 0_f32, 0_f32).scale(0.6_f32, 1_f32, 1_f32),
+      material: materials.fire_particle(:flame, age: 0.35_f32, seed: 3_f32)),
+                       G::Draw3D.new(upright, m.identity.translate(0.5_f32, 0_f32, -0.2_f32).scale(0.6_f32, 1_f32, 1_f32),
+                         material: materials.fire_particle(:smoke, age: 0.6_f32, seed: 1_f32))]},
+    {"light_shaft", [ground, G::Draw3D.new(upright, m.identity.translate(0_f32, 0.2_f32, 0.3_f32).scale(1.2_f32, 1.4_f32, 1_f32),
+      material: materials.light_shaft(intensity: 0.8_f32, seed: 2_f32))]},
+  ] of Tuple(String, Array(G::Draw3D))
+end
+
+private def material_image(renderer, draws : Array(G::Draw3D)) : G::Image
+  m = Garnet::Math::Mat4
+  v = Garnet::Math::Vec3
+  eye = v.new(0.8_f32, 1.1_f32, 3.2_f32)
+  view_projection = m.perspective(0.9_f32, 1_f32, 0.1_f32, 20_f32) * m.look_at(eye, v.new(0_f32, -0.2_f32, 0_f32))
+  sun = v.new(0.5_f32, 1_f32, 0.6_f32)
+  environment = G::Environment3D.new(Garnet::Color.new(0.25_f32, 0.27_f32, 0.32_f32, 1_f32),
+    [G::Light3D.directional(sun, Garnet::Color.new(1_f32, 0.95_f32, 0.85_f32, 1_f32), 1.2_f32)],
+    G::Fog3D.new(Garnet::Color.new(0.6_f32, 0.65_f32, 0.75_f32, 1_f32), 0.04_f32),
+    time: 1.25_f32, wind_strength: 0.7_f32)
+  shadow = G::Shadow3D.cascaded(sun, view_projection, 256, draws, near: 0.1_f32, far: 20_f32)
+  target = G::RenderTarget.new(MATERIAL_EXTENT, MATERIAL_EXTENT)
+  frame = G::Frame3D.new(draws, view_projection, target, Garnet::Color.new(0.1_f32, 0.12_f32, 0.16_f32, 1_f32),
+    environment: environment, eye: eye, shadow: shadow)
+  renderer.readback(renderer.render(frame))
+end
+
+it "renders every built-in Materials3D program like its reference image" do
+  record = ENV["GARNET_RECORD_MATERIALS"]?
+  Dir.mkdir_p(record) if record
+  with_renderer do |renderer|
+    material_scenes.each do |name, draws|
+      image = material_image(renderer, draws)
+      pixels = Bytes.new(MATERIAL_EXTENT * MATERIAL_EXTENT * 4)
+      source = image.pixels
+      pixels.size.times { |index| pixels[index] = source[(index // (MATERIAL_EXTENT * 4)) * image.row_stride + index % (MATERIAL_EXTENT * 4)] }
+      if record
+        File.write(File.join(record, "#{name}.rgba"), pixels)
+        next
+      end
+      reference = File.read(File.join(MATERIAL_FIXTURES, "#{name}.rgba")).to_slice
+      differences = pixels.map_with_index { |value, index| (value.to_i - reference[index].to_i).abs }
+      far = differences.count { |difference| difference > 12 }
+      mean = differences.sum / differences.size.to_f
+      fail "#{name}: #{far} channels differ by more than 12 (mean #{mean.round(3)})" if far > differences.size // 100
+      fail "#{name}: mean channel difference #{mean.round(3)} exceeds 1.5" if mean > 1.5
+      pixels.any? { |value| value > 40 }.should be_true
+    end
   end
 end
