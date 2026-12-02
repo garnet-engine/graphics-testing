@@ -860,6 +860,28 @@ it "renders vertex light/dark tint and direct slot blends without isolated passe
   end
 end
 
+it "interpolates a different vertex tint at each vertex" do
+  with_renderer do |renderer|
+    # QUAD's vertices run (0, 0), (0, 1), (1, 0), (1, 1): red on the left, blue on the right.
+    red, blue = 0xff0000ff_u32, 0x0000ffff_u32
+    tint = G::VertexTint.new([red, red, blue, blue], Array(UInt32).new(4, 0x000000ff_u32))
+    mesh = G::Mesh.new(G::Drawing::QUAD.positions, G::Drawing::QUAD.uvs, G::Drawing::QUAD.indices, tint)
+    matrix = Garnet::Math::Mat4.identity.translate(-1_f32, -1_f32).scale(2_f32, 2_f32)
+    material = G::Material.new(G::TextureRegion.new(G::Drawing.white))
+    image = renderer.readback(renderer.render([G::Draw.new(mesh, material, matrix)], G::RenderTarget.new(8, 8)))
+    left = pixel(image, 0, 4)
+    right = pixel(image, 7, 4)
+    left[0].to_i.should be > 200
+    left[2].to_i.should be < 40
+    right[2].to_i.should be > 200
+    right[0].to_i.should be < 40
+    left[3].should eq(255)
+    right[3].should eq(255)
+    # Rows match too, so the tint follows vertex order rather than screen position.
+    pixel(image, 0, 0)[0].should eq(pixel(image, 0, 7)[0])
+  end
+end
+
 it "bounds renderer residency while retained native texture references survive eviction" do
   with_renderer do |renderer|
     renderer.resident_cache_budget = 1024_i64
