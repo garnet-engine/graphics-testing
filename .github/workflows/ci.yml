@@ -41,3 +41,25 @@ jobs:
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/openssl@3/lib/pkgconfig:/opt/homebrew/lib/pkgconfig
         run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dcomposition_metal --release
+
+  # The composition and texture-format specs need a GPU renderer and the
+  # native development dependencies, so Windows runs the headless fixture
+  # specs against the production dependencies only.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.19.1
+
+      - name: Install shards
+        run: shards install --without-development
+
+      - name: Run headless specs
+        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH);src" crystal spec spec/fixtures_spec.cr

@@ -21,12 +21,14 @@ example with `scripts/check-composition example-spine`.
 
 `fixtures/textures` holds one 64×32 image imported to each precomputed
 format renderers upload (BC1, BC3, BC4, BC5, BC7, ASTC 4×4, 6×6 and 8×8,
-each with its mip chain, and an RGBA16F map from an OpenEXR file).
+each with its mip chain), and a 37×21 RGBA16F map from an OpenEXR file.
 `Testing::PRECOMPUTED_FORMATS` lists them, `Testing.precomputed_texture(name)`
 loads one, `Testing.decoded_level(texture, level)` decodes a level to RGBA8
 on the CPU, `Testing.texture_draw(texture)` draws a texture over a whole
 target with nearest mip selection, and `Testing.difference(a, b)` measures
-two readbacks. `spec/texture_formats_spec.cr` draws every format at its top
+two readbacks. `spec/fixtures_spec.cr` checks these exports on the CPU
+alone (no renderer or window), and is what Windows CI runs.
+`spec/texture_formats_spec.cr` draws every format at its top
 two levels on the selected backend and compares it with the CPU decoding
 (within 4 levels per channel and a mean of 0.5, since GPUs decode sRGB
 blocks straight to linear light), whether the device samples the format or
