@@ -23,9 +23,6 @@ development_dependencies:
   garnet-animation:
     github: garnet-engine/animation
     branch: main
-  garnet-graphics-signals:
-    github: garnet-engine/graphics-signals
-    branch: main
   garnet-text-layout:
     github: garnet-engine/text-layout
     branch: main

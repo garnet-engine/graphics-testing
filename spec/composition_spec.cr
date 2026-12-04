@@ -7,7 +7,6 @@ require "garnet-scene"
 require "garnet-svg"
 require "garnet-text-harfbuzz"
 require "garnet-text-layout"
-require "garnet-graphics-signals"
 require "garnet-animation"
 require "garnet-lottie"
 require "garnet-ui"
@@ -154,11 +153,11 @@ it "keeps a scene animating through an atomic atlas reimport and an invalid repl
     timeline.play
     timeline.seek(375.milliseconds)
     frame = ->(colors : Bytes) do
-      next_time = timeline.time.get + 125.milliseconds
+      next_time = timeline.time + 125.milliseconds
       timeline.advance(125.milliseconds)
-      timeline.time.get.should eq(next_time == 1.second ? Time::Span.zero : next_time)
+      timeline.time.should eq(next_time == 1.second ? Time::Span.zero : next_time)
       timeline.playing?.should be_true
-      cell = (timeline.time.get.total_milliseconds.to_i // 125) % 2
+      cell = (timeline.time.total_milliseconds.to_i // 125) % 2
       sprites.zip(leases).each do |sprite, lease|
         sprite << C::Sprite.new(lease.value[cell.to_s], width: 4_f32, height: 4_f32)
       end
@@ -1187,15 +1186,15 @@ it "renders Lottie translation with retained geometry and reversible seeking" do
   document = Garnet::Lottie::Document.parse(File.read(sibling_fixture("garnet-lottie", "lottie", "spec/fixtures/translation.json")))
   player = document.instantiate
   with_renderer do |renderer|
-    first = renderer.render(player.drawing, document.target, samples: 1)
+    first = player.render(renderer, document.target, samples: 1)
     pixel(renderer.readback(first), 8, 8).should eq([255_u8, 0_u8, 0_u8, 255_u8])
-    renderer.render(player.drawing, document.target, samples: 1).resource.same?(first.resource).should be_true
+    player.render(renderer, document.target, samples: 1).resource.same?(first.resource).should be_true
     player.timeline.seek(500.milliseconds)
-    middle = renderer.readback(renderer.render(player.drawing, document.target, samples: 1))
+    middle = renderer.readback(player.render(renderer, document.target, samples: 1))
     pixel(middle, 8, 8).should eq([0_u8, 0_u8, 0_u8, 0_u8])
     pixel(middle, 24, 8).should eq([255_u8, 0_u8, 0_u8, 255_u8])
     player.timeline.seek(0.seconds)
-    restored = renderer.readback(renderer.render(player.drawing, document.target, samples: 1))
+    restored = renderer.readback(player.render(renderer, document.target, samples: 1))
     pixel(restored, 8, 8).should eq([255_u8, 0_u8, 0_u8, 255_u8])
   end
 end
@@ -1231,17 +1230,17 @@ it "publishes morphed Lottie geometry while preserving previously rendered outpu
   document = Garnet::Lottie::Document.parse(File.read(sibling_fixture("garnet-lottie", "lottie", "spec/fixtures/morph.json")))
   player = document.instantiate
   with_renderer do |renderer|
-    first = renderer.render(player.drawing, document.target, samples: 1)
+    first = player.render(renderer, document.target, samples: 1)
     pixel(renderer.readback(first), 10, 10).should eq([255_u8, 0_u8, 0_u8, 255_u8])
     player.timeline.seek(500.milliseconds)
-    middle = renderer.render(player.drawing, document.target, samples: 1)
+    middle = player.render(renderer, document.target, samples: 1)
     image = renderer.readback(middle)
     pixel(image, 10, 10).should eq([0_u8, 0_u8, 0_u8, 0_u8])
     pixel(image, 32, 32).should eq([255_u8, 0_u8, 0_u8, 255_u8])
     pixel(renderer.readback(first), 10, 10).should eq([255_u8, 0_u8, 0_u8, 255_u8])
-    renderer.render(player.drawing, document.target, samples: 1).resource.same?(middle.resource).should be_true
+    player.render(renderer, document.target, samples: 1).resource.same?(middle.resource).should be_true
     player.timeline.seek(0.seconds)
-    pixel(renderer.readback(renderer.render(player.drawing, document.target, samples: 1)), 10, 10).should eq([255_u8, 0_u8, 0_u8, 255_u8])
+    pixel(renderer.readback(player.render(renderer, document.target, samples: 1)), 10, 10).should eq([255_u8, 0_u8, 0_u8, 255_u8])
   end
 end
 
@@ -1254,42 +1253,23 @@ it "applies Lottie group opacity atomically after composing overlapping children
   end
 end
 
-it "retains signal-backed drawing output until its semantic revision changes" do
-  color = Garnet::Signals::State.new(Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32))
-  drawing = Garnet::Signals::Computed.new do
-    G::Drawing.record { |canvas| canvas.draw(V::Shape.new(V::Path.rect(0, 0, 8, 8), color.get)) }
-  end
-  target = G::RenderTarget.new(8, 8)
-
-  with_renderer do |renderer|
-    first = renderer.render(drawing, target, samples: 1)
-    renderer.render(drawing, target, samples: 1).resource.same?(first.resource).should be_true
-    pixel(renderer.readback(first), 4, 4).should eq([255_u8, 0_u8, 0_u8, 255_u8])
-
-    color.set(Garnet::Color.new(0_f32, 0_f32, 1_f32, 1_f32))
-    second = renderer.render(drawing, target, samples: 1)
-    second.resource.same?(first.resource).should be_false
-    pixel(renderer.readback(second), 4, 4).should eq([0_u8, 0_u8, 255_u8, 255_u8])
-  end
-end
-
 it "renders timeline-driven retained node transforms through the shared backend path" do
   timeline = Garnet::Animation::Timeline.new(1.second)
   x = Garnet::Animation::Tracks.float32([
     Garnet::Animation::Keyframe.new(0.seconds, 0_f32),
     Garnet::Animation::Keyframe.new(1.second, 4_f32),
-  ]).bind(timeline.time)
-  transform = Garnet::Signals::Computed.new { Garnet::Math::Mat4.identity.translate(x.get, 0_f32) }
-  node = G::ReactivePrimitive.new(V::Shape.new(V::Path.rect(0, 0, 4, 4), Garnet::Color::WHITE), transform: transform)
+  ]).bind(timeline)
+  shape = V::Shape.new(V::Path.rect(0, 0, 4, 4), Garnet::Color::WHITE)
+  node = -> { G::Drawing.new([G::PrimitiveOp.new(shape, Garnet::Math::Mat4.identity.translate(x.value, 0_f32)).as(G::DrawingOp)]) }
   target = G::RenderTarget.new(8, 4)
 
   with_renderer do |renderer|
-    first = renderer.readback(renderer.render(node, target, samples: 1))
+    first = renderer.readback(renderer.render(node.call, target, samples: 1))
     pixel(first, 1, 1)[3].should eq(255)
     pixel(first, 6, 1)[3].should eq(0)
 
     timeline.seek(1.second)
-    second = renderer.readback(renderer.render(node, target, samples: 1))
+    second = renderer.readback(renderer.render(node.call, target, samples: 1))
     pixel(second, 1, 1)[3].should eq(0)
     pixel(second, 6, 1)[3].should eq(255)
   end
