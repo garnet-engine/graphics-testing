@@ -72,6 +72,8 @@ layout(std140) uniform garnet_block2
     vec4 sceneDepthParams;
     _Array_std140_vector_float_4_15 cascadeShadow;
     _Array_std140_vector_float_4_2 sceneEnv;
+    vec4 lightmap;
+    vec4 lightmapRect;
 } draw;
 
 uniform sampler2D garnet_sampler8;
