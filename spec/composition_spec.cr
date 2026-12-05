@@ -2849,3 +2849,104 @@ it "keeps SSAO, edge lines and soft scene depth working at 4x MSAA" do
     pixel(soft_img, 54, 32)[0].should eq(255_u8)
   end
 end
+
+it "renders Tier 1 Forward+ extra lights, SH9 probes, Multiply blending, tangents, morphs, SSR+TAA+MotionBlur3D and compute consistently" do
+  m = Garnet::Math::Mat4
+  v = Garnet::Math::Vec3
+  positions = G::Stream(Float32).new([
+    -1_f32, -1_f32, 0_f32,
+    1_f32, -1_f32, 0_f32,
+    1_f32, 1_f32, 0_f32,
+    -1_f32, 1_f32, 0_f32,
+  ])
+  normals = G::Stream(Float32).new([
+    0_f32, 0_f32, 1_f32,
+    0_f32, 0_f32, 1_f32,
+    0_f32, 0_f32, 1_f32,
+    0_f32, 0_f32, 1_f32,
+  ])
+  uvs = G::Stream(Float32).new([0_f32, 0_f32, 1_f32, 0_f32, 1_f32, 1_f32, 0_f32, 1_f32])
+  tangents = G::Stream(Float32).new([
+    1_f32, 0_f32, 0_f32, 1_f32,
+    1_f32, 0_f32, 0_f32, 1_f32,
+    1_f32, 0_f32, 0_f32, 1_f32,
+    1_f32, 0_f32, 0_f32, 1_f32,
+  ])
+  morph = G::MorphTarget3D.new(G::Stream(Float32).new([
+    0_f32, 0_f32, 0.5_f32,
+    0_f32, 0_f32, 0.5_f32,
+    0_f32, 0_f32, 0.5_f32,
+    0_f32, 0_f32, 0.5_f32,
+  ]))
+  indices = G::Stream(UInt32).new([0_u32, 1_u32, 2_u32, 0_u32, 2_u32, 3_u32])
+  mesh = G::Mesh3D.new(positions, indices, uvs: uvs, normals: normals, tangents: tangents, morph_targets: [morph])
+
+  eye = v.new(0_f32, 0_f32, 3_f32)
+  vp = m.orthographic(2_f32, 2_f32, 0.1_f32, 10_f32) * m.look_at(eye, v.new, v.new(0_f32, 1_f32, 0_f32))
+
+  # 16 lights: light #12 is bright red beyond the 8 uniform light slots.
+  lights = Array(G::Light3D).new(16) do |idx|
+    if idx == 12
+      G::Light3D.point(v.new(0_f32, 0_f32, 2_f32), 10_f32, color: Garnet::Color.new(1_f32, 0_f32, 0_f32, 1_f32), intensity: 4_f32)
+    else
+      G::Light3D.point(v.new(50_f32, 50_f32, 50_f32), 1_f32, intensity: 0_f32)
+    end
+  end
+  lights_env = G::Environment3D.new(ambient: Garnet::Color::BLACK, lights: lights)
+
+  bounds = Garnet::Math::Bounds3D.new(v.new(-2_f32, -2_f32, -2_f32), v.new(2_f32, 2_f32, 2_f32))
+  probes = G::ProbeVolume3D.new(bounds, 2, 2, 2)
+  probes.bake([] of G::Light3D, ambient: Garnet::Color.new(0_f32, 0.8_f32, 0.2_f32, 1_f32))
+  dark_env = G::Environment3D.new(ambient: Garnet::Color::BLACK, lights: [] of G::Light3D)
+
+  with_renderer do |renderer|
+    if renderer.features.compute?
+      grid = G::ClusterGrid3D.new(4, 4, 4)
+      cull_lights = [G::Light3D.point(v.new(0_f32, 0_f32, -5_f32), 20_f32)]
+      pass, grid_buf, _index_buf = grid.build_compute_pass(cull_lights, m.identity, m.perspective(1_f32, 1_f32, 0.1_f32, 100_f32),
+        near: 0.1_f32, far: 100_f32)
+      renderer.dispatch_compute(pass)
+      bytes = renderer.readback_storage(grid_buf)
+      hits = (0...(bytes.size // 8)).sum { |idx| IO::ByteFormat::LittleEndian.decode(UInt32, bytes[idx * 8 + 4, 4]).to_i64 }
+      hits.should be > 0
+    end
+
+    # Forward+ 16 lights
+    f_lights = G::Frame3D.new([G::Draw3D.new(mesh, m.identity, material: G::Material3D.new)], vp, G::RenderTarget.new(32, 32),
+      Garnet::Color::BLACK, environment: lights_env, eye: eye)
+    lit_px = pixel(renderer.readback(renderer.render(f_lights)), 16, 16)
+    lit_px[0].should be > 150_u8
+    lit_px[1].should be < 20_u8
+    lit_px[2].should be < 20_u8
+
+    # GPU SH9 ProbeVolume3D + morph target + vertex tangents
+    phys = G::Material3D.new(physical: G::PhysicalMaterial3D.new(metallic: 0_f32, roughness: 1_f32))
+    f_probe = G::Frame3D.new([G::Draw3D.new(mesh, m.identity, material: phys, morph_weights: [0.5_f32])], vp,
+      G::RenderTarget.new(32, 32), Garnet::Color::BLACK, environment: dark_env, eye: eye)
+    f_probe.probe_volume = probes
+    probe_px = pixel(renderer.readback(renderer.render(f_probe)), 16, 16)
+    probe_px[1].should be > 120_u8
+    probe_px[0].should be < 20_u8
+    probe_px[2].should be > 20_u8
+
+    # Alpha3D::Multiply
+    mul_mat = G::Material3D.new(tint: Garnet::Color.new(0_f32, 1_f32, 0_f32, 1_f32), alpha: G::Alpha3D::Multiply, unlit: true)
+    f_mul = G::Frame3D.new([G::Draw3D.new(mesh, m.identity, material: mul_mat)], vp, G::RenderTarget.new(32, 32),
+      Garnet::Color::WHITE, environment: dark_env, eye: eye)
+    mul_px = pixel(renderer.readback(renderer.render(f_mul)), 16, 16)
+    mul_px[0].should be < 20_u8
+    mul_px[1].should be > 200_u8
+    mul_px[2].should be < 20_u8
+
+    # Combined SSR + TAA + MotionBlur3D
+    f_post = G::Frame3D.new([G::Draw3D.new(mesh, m.identity, material: G::Material3D.new(unlit: true,
+      tint: Garnet::Color.new(0.4_f32, 0.6_f32, 0.8_f32, 1_f32)))], vp, G::RenderTarget.new(32, 32),
+      Garnet::Color::BLACK, environment: dark_env, eye: eye)
+    f_post.ssr = G::SSR3D.new
+    f_post.taa = G::TAA3D.new
+    f_post.motion_blur = G::MotionBlur3D.new(0.5_f32)
+    post_px = pixel(renderer.readback(renderer.render(f_post)), 16, 16)
+    post_px[2].should be > post_px[0]
+    post_px[1].should be > post_px[0]
+  end
+end
