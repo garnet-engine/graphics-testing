@@ -34,6 +34,8 @@ module CompositionShaders::SoftFade
     "specularImage"        => 7,
     "sceneDepthImage"      => 8,
     "lightmapImage"        => 10,
+    "probeVolumeImage"     => 11,
+    "clusterDataImage"     => 12,
   }
 
   # Direct3D 12 registers, as {name, kind, index, space}: kind is the root
@@ -60,6 +62,10 @@ module CompositionShaders::SoftFade
     {"sceneDepthImage", :sampler, 8, 0},
     {"lightmapImage", :srv, 10, 0},
     {"lightmapImage", :sampler, 10, 0},
+    {"probeVolumeImage", :srv, 11, 0},
+    {"probeVolumeImage", :sampler, 11, 0},
+    {"clusterDataImage", :srv, 12, 0},
+    {"clusterDataImage", :sampler, 12, 0},
   ]
 
   # OpenGL uniform block names, for `glGetUniformBlockIndex`. GLSL names each
@@ -114,7 +120,7 @@ module CompositionShaders::SoftFade
 
   # Packs `Draw3D` in its std140 layout; upload `#bytes` to the uniform buffer.
   struct Draw3D
-    SIZE = 12304
+    SIZE = 12496
 
     FIELDS = [
       Field.new("viewProjection", "float4x4", 0, nil, {} of String => Array(Float64 | String)),
@@ -143,6 +149,12 @@ module CompositionShaders::SoftFade
       Field.new("sceneEnv", "float4", 12240, 2, {} of String => Array(Float64 | String)),
       Field.new("lightmap", "float4", 12272, nil, {} of String => Array(Float64 | String)),
       Field.new("lightmapRect", "float4", 12288, nil, {} of String => Array(Float64 | String)),
+      Field.new("previousViewProjection", "float4x4", 12304, nil, {} of String => Array(Float64 | String)),
+      Field.new("previousModel", "float4x4", 12368, nil, {} of String => Array(Float64 | String)),
+      Field.new("probeBoundsMin", "float4", 12432, nil, {} of String => Array(Float64 | String)),
+      Field.new("probeBoundsMax", "float4", 12448, nil, {} of String => Array(Float64 | String)),
+      Field.new("probeGrid", "float4", 12464, nil, {} of String => Array(Float64 | String)),
+      Field.new("clusterParams", "float4", 12480, nil, {} of String => Array(Float64 | String)),
     ]
 
     getter bytes : Bytes
@@ -382,6 +394,42 @@ module CompositionShaders::SoftFade
     # Sets `lightmapRect` (float4).
     def lightmap_rect=(value : Indexable(Float32)) : Indexable(Float32)
       write_vector(12288, value, 4)
+      value
+    end
+
+    # Sets `previousViewProjection` (float4x4).
+    def previous_view_projection=(value : Indexable(Float32)) : Indexable(Float32)
+      write_matrix(12304, value, 4)
+      value
+    end
+
+    # Sets `previousModel` (float4x4).
+    def previous_model=(value : Indexable(Float32)) : Indexable(Float32)
+      write_matrix(12368, value, 4)
+      value
+    end
+
+    # Sets `probeBoundsMin` (float4).
+    def probe_bounds_min=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12432, value, 4)
+      value
+    end
+
+    # Sets `probeBoundsMax` (float4).
+    def probe_bounds_max=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12448, value, 4)
+      value
+    end
+
+    # Sets `probeGrid` (float4).
+    def probe_grid=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12464, value, 4)
+      value
+    end
+
+    # Sets `clusterParams` (float4).
+    def cluster_params=(value : Indexable(Float32)) : Indexable(Float32)
+      write_vector(12480, value, 4)
       value
     end
 
