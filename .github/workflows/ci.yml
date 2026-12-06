@@ -40,7 +40,7 @@ jobs:
       - name: Run specs
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/openssl@3/lib/pkgconfig:/opt/homebrew/lib/pkgconfig
-        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dcomposition_metal --release
+        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH):src" crystal spec -Dpreview_mt -Dexecution_context -Dcomposition_metal --release
 
   # The composition and texture-format specs need a GPU renderer and the
   # native development dependencies, so Windows runs the headless fixture
@@ -62,4 +62,4 @@ jobs:
         run: shards install --without-development
 
       - name: Run headless specs
-        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH);src" crystal spec spec/fixtures_spec.cr
+        run: CRYSTAL_PATH="$(crystal env CRYSTAL_PATH);src" crystal spec -Dpreview_mt -Dexecution_context spec/fixtures_spec.cr
