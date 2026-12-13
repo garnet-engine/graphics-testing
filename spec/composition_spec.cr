@@ -1143,7 +1143,23 @@ def with_renderer(&)
 end
 
 def pixel(image, x, y)
-  Array(UInt8).new(4) { |c| image.pixels[y*image.row_stride + x*4 + c] }
+  image.pixels.to_a[y*image.row_stride + x*4, 4]
+end
+
+# Indexing an individual byte of a sequential stream reopens it and scans
+# from the start. Decode once per readback for whole-image comparisons.
+private def channel_values(image : G::Image, channel : Int32) : Array(UInt8)
+  bytes = image.pixels.to_a
+  Array(UInt8).new(image.width * image.height) do |index|
+    bytes[(index // image.width) * image.row_stride + (index % image.width) * 4 + channel]
+  end
+end
+
+it "compares color and alpha channels without including row padding" do
+  image = G::Image.new(1, 2, Bytes[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], row_stride: 8)
+  pixel(image, 0, 1).should eq([9_u8, 10_u8, 11_u8, 12_u8])
+  channel_values(image, 0).should eq([1_u8, 9_u8])
+  channel_values(image, 3).should eq([4_u8, 12_u8])
 end
 
 it "renders flex UI layout and routes input against the same transformed clipped frame" do
@@ -1353,7 +1369,7 @@ it "antialiases curved strokes and intersects nested clips" do
     pixel(image, 28, 16)[3].should eq(0)
     pixel(image, 16, 28)[3].should eq(0)
     pixel(image, 16, 16)[3].should eq(255)
-    alpha = Array(UInt8).new(32*32) { |i| image.pixels[i*4 + 3] }
+    alpha = alphas(image)
     alpha.any? { |a| a > 0 && a < 255 }.should be_true
   end
 end
@@ -2322,7 +2338,12 @@ private def render_throwaway_frames(renderer, count : Int32) : Nil
   count.times do |index|
     image = G::Image.new(8, 8, Bytes.new(8 * 8 * 4, (index % 255).to_u8))
     texture = G::Texture.new(image)
-    drawing = G::Drawing.record { |canvas| canvas.draw_image(G::TextureRegion.new(texture), 8_f32, 8_f32) }
+    # draw_image uses Drawing::QUAD. Its streams stay reachable for the
+    # process lifetime, so allocate the mesh as well as the image here.
+    drawing = G::Drawing.record do |canvas|
+      canvas.scale(8_f32, 8_f32)
+      canvas.draw_mesh(G::Drawing.quad, G::Material.new(G::TextureRegion.new(texture)))
+    end
     renderer.render(drawing, G::RenderTarget.new(8, 8), samples: 1)
   end
 end
@@ -2331,11 +2352,13 @@ it "lets the GC reclaim textures and streams its caches hold (cache keys hide ad
   with_renderer do |renderer|
     renderer.auto_collect_interval = nil
     baseline_textures = renderer.cached_texture_count
+    baseline_streams = renderer.cached_stream_count
     baseline_bytes = renderer.cached_resource_bytes
     # A helper proc keeps the throwaway objects out of this frame's stack slots.
     make = -> { render_throwaway_frames(renderer, 200); nil }
     make.call
     renderer.cached_texture_count.should be >= baseline_textures + 150
+    renderer.cached_stream_count.should be >= baseline_streams + 3 * 150
     grown = renderer.cached_resource_bytes
     grown.should be > baseline_bytes
     # Conservative scanning may keep a few stragglers alive (stale stack or
@@ -2345,7 +2368,10 @@ it "lets the GC reclaim textures and streams its caches hold (cache keys hide ad
       renderer.collect
     end
     renderer.cached_texture_count.should be < baseline_textures + 20
+    renderer.cached_stream_count.should be < baseline_streams + 3 * 20
     renderer.cached_resource_bytes.should be < baseline_bytes + (grown - baseline_bytes) // 10
+    renderer.resident_cache_budget = 0_i64
+    renderer.cached_resource_bytes.should eq(0_i64)
   end
 end
 
@@ -2368,7 +2394,7 @@ private def minified(renderer, texture : G::Texture, sampler : G::Sampler3D) : A
     material: G::Material3D.new(texture: texture, sampler: sampler, unlit: true))
   frame = G::Frame3D.new([draw], m.orthographic(2_f32, 2_f32, 0.1_f32, 10_f32), G::RenderTarget.new(24, 24))
   image = renderer.readback(renderer.render(frame))
-  Array(Int32).new(24 * 24) { |i| image.pixels[(i // 24) * image.row_stride + (i % 24) * 4].to_i }
+  channel_values(image, 0).map(&.to_i)
 end
 
 it "averages a minified 1-px checker through generated mipmaps and trilinear filtering" do
@@ -2436,7 +2462,7 @@ it "averages a minified checker in 2D draws with a trilinear sampler" do
     draw_values = ->(texture : G::Texture, sampler : G::Sampler) do
       draw = G::Draw.new(G::Drawing::QUAD, G::Material.new(G::TextureRegion.new(texture), sampler), matrix)
       image = renderer.readback(renderer.render([draw], G::RenderTarget.new(24, 24)))
-      Array(Int32).new(24 * 24) { |i| image.pixels[(i // 24) * image.row_stride + (i % 24) * 4].to_i }
+      channel_values(image, 0).map(&.to_i)
     end
     grey = G::Texture.new(G::Image.new(4, 4, Bytes.new(64) { |i| i % 4 == 3 ? 255_u8 : 128_u8 }, color_space: :linear))
     expected = draw_values.call(grey, G::Sampler.new(:linear)).sum // (24 * 24)
@@ -2719,7 +2745,7 @@ end
 
 private def material_pixels(image : G::Image) : Bytes
   pixels = Bytes.new(MATERIAL_EXTENT * MATERIAL_EXTENT * 4)
-  source = image.pixels
+  source = image.pixels.to_a
   pixels.size.times { |index| pixels[index] = source[(index // (MATERIAL_EXTENT * 4)) * image.row_stride + index % (MATERIAL_EXTENT * 4)] }
   pixels
 end
@@ -2762,7 +2788,7 @@ end
 # The alpha channel of *image*: 0 or 255 everywhere for single-sampled
 # opaque geometry over a transparent clear, partial along multisampled edges.
 private def alphas(image : G::Image) : Array(UInt8)
-  Array(UInt8).new(image.width * image.height) { |index| image.pixels[(index // image.width) * image.row_stride + (index % image.width) * 4 + 3] }
+  channel_values(image, 3)
 end
 
 it "antialiases 3D silhouettes at 4x MSAA while 1x keeps hard edges" do
@@ -2837,7 +2863,9 @@ it "keeps SSAO, edge lines and soft scene depth working at 4x MSAA" do
       (open_wall.to_i - crease.to_i).should be > 35
       (open_wall.to_i - pixel(single, 48, 12)[0].to_i).abs.should be <= 2
       # The resolved depth drives the same occlusion and lines as single-sampled depth.
-      differences = (0...96).flat_map { |y| (0...96).map { |x| (pixel(single, x, y)[0].to_i - pixel(multi, x, y)[0].to_i).abs } }
+      single_red = channel_values(single, 0)
+      multi_red = channel_values(multi, 0)
+      differences = single_red.map_with_index { |value, index| (value.to_i - multi_red[index].to_i).abs }
       (differences.sum / differences.size.to_f).should be < 6.0
     end
 
