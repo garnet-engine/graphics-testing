@@ -17,6 +17,19 @@ a development dependency of the composition suite, with its separate runtime
 license; the generic fixture export does not load it. Build the scene socket
 example with `scripts/check-composition example-spine`.
 
+## Composition checks
+
+From the workspace run `scripts/check-composition gl`, `metal` or `vulkan`.
+When the graphics shader uniform layout changes, regenerate the matching
+fixtures with `scripts/garnet shaders build graphics-testing/shaders` and
+verify them by running the same command with `--check`. Commit the generated
+programs and Crystal bindings together.
+
+The collection test creates a new texture and mesh for each frame. Shared
+geometry such as `Drawing::QUAD` stays live and cannot exercise stream
+collection. The test checks both object counts and retained bytes, then
+checks that the renderer can release the remaining cache on demand.
+
 ## Compressed and HDR texture fixtures
 
 `fixtures/textures` holds one 64×32 image imported to each precomputed

@@ -82,6 +82,15 @@ layout(std140) uniform garnet_block2
     vec4 probeBoundsMax;
     vec4 probeGrid;
     vec4 clusterParams;
+    vec4 reflectionBoundsMin;
+    vec4 reflectionBoundsMax;
+    vec4 reflectionOrigin;
+    _Array_std140_vector_float_4_2 morphWeights;
+    vec4 morphParams;
+    vec4 clusterGridParams;
+    vec4 clusterDepthParams;
+    vec4 clusterViewZ;
+    vec4 instanceParams;
 } draw;
 
 uniform highp sampler2D garnet_sampler8;
