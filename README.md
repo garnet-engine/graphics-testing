@@ -94,3 +94,14 @@ rasterizer-specific antialiased edges. The [evaluator report](../docs/experiment
 documents provenance and the separate specification-based opacity regression.
 
 The gallery and composition fixtures include shaped Latin and Arabic text through `garnet-text-harfbuzz`, including ligature/cluster checks, glyph counters, run-wide gradients and scene drawables. They also exercise `garnet-text-layout` with fallback, mixed bidi runs, hard line breaks, wrapping, and paragraph lowering through the same scene drawable on every backend. Install HarfBuzz 14+, FriBidi, libunibreak, and pkg-config for these optional test dependencies. Test fonts are pinned Noto fixtures with their OFL license in `harfbuzz.cr/spec/fonts`; applications select their own font content sources.
+
+## Displaced mesh conformance
+
+Require `garnet-graphics-testing/vertex_shift` to use
+`Garnet::Graphics::Testing.vertex_shift_frames`. Two planes share a transform
+and vertex shader. Their parameters move them to opposite sides of a 32×32
+target. In the lit, albedo, shadow depth, camera depth, outline mask, normal/roughness and velocity
+passes, pixels (4, 16) and (28, 16) should match each other and differ from
+the clear pixel at (16, 16). The generated shader bindings live under
+`src/garnet-graphics-testing/shaders` so renderer specs can import the fixture
+without depending on this shard's spec directory.
