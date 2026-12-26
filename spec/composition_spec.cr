@@ -27,7 +27,7 @@ require "harfbuzz/testing"
 
 alias G = Garnet::Graphics
 # Fragment programs generated from shaders/*.slang by `garnet shaders build`.
-require "./shaders/*"
+require "../src/garnet-graphics-testing/shaders/*"
 
 private def sibling_fixture(shard : String, repo : String, relative : String) : String
   installed = File.join(__DIR__, "..", "lib", shard, relative)

@@ -1,5 +1,6 @@
 require "spec"
 require "../src/garnet-graphics-testing"
+require "../src/garnet-graphics-testing/vertex_shift"
 
 # CPU-only checks of the exported fixtures. Unlike the composition and
 # texture-format specs, these need no renderer or window, so they also run
@@ -68,6 +69,19 @@ describe Garnet::Graphics::Testing do
     T.difference(a, b).should eq({5, 2.0})
     expect_raises(ArgumentError, "Image sizes differ") do
       T.difference(a, Gfx::Image.new(2, 1, Bytes.new(8)))
+    end
+  end
+end
+
+describe "vertex shift fixture" do
+  it "uses one vertex stage with distinct per-draw shifts in every pass" do
+    T.vertex_shift_frames.each_value do |frame|
+      left, right = frame.draws.map(&.material)
+      left.vertex.should_not be_nil
+      left.vertex.should be(right.vertex)
+      left.parameters.should_not be_nil
+      right.parameters.should_not be_nil
+      left.parameters.try(&.bytes).should_not eq(right.parameters.try(&.bytes))
     end
   end
 end
